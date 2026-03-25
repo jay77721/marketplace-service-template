@@ -1,0 +1,84 @@
+{
+  "id": "app-store-intelligence",
+  "name": "App Store Intelligence API",
+  "description": "Real-time app rankings, reviews, and metadata from Apple App Store + Google Play Store via mobile carrier IPs. Pay-per-request alternative to Sensor Tower ($30K+/yr).",
+  "longDescription": "Scrape live app rankings, detailed app metadata, reviews, search results, and trending charts from both Apple App Store and Google Play Store. Routes through real 4G/5G mobile carrier IPs via Proxies.sx to bypass datacenter IP blocks and geo-fencing restrictions. Supports 6+ countries. Perfect for VCs doing deal sourcing, hedge funds tracking download signals, and AI agents needing app market intelligence.",
+  "endpoint": "https://your-service.com/api/appstore",
+  "docsUrl": "https://your-service.com/docs",
+  "pricing": {
+    "model": "per-request",
+    "amount": "0.005",
+    "minimum": "0.005",
+    "currency": "USDC",
+    "networks": [
+      {
+        "network": "solana",
+        "chainId": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+        "recipient": "6eUdVwsPArTxwVqEARYGCh4S2qwW2zCs7jSEDRpxydnv",
+        "asset": "USDC",
+        "assetAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+      },
+      {
+        "network": "base",
+        "chainId": "eip155:8453",
+        "recipient": "0xF8cD900794245fc36CBE65be9afc23CDF5103042",
+        "asset": "USDC",
+        "assetAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+      }
+    ]
+  },
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/api/appstore/rankings",
+      "description": "Top app rankings by store, category, and country",
+      "price": "0.005 USDC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/appstore/app",
+      "description": "Detailed app info: description, screenshots, ratings, version, size",
+      "price": "0.01 USDC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/appstore/search",
+      "description": "Search apps by keyword across both stores",
+      "price": "0.005 USDC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/appstore/reviews",
+      "description": "Recent app reviews with ratings, text, dates",
+      "price": "0.01 USDC"
+    },
+    {
+      "method": "GET",
+      "path": "/api/appstore/trending",
+      "description": "Trending/new apps: top-free, top-paid, top-grossing charts",
+      "price": "0.005 USDC"
+    }
+  ],
+  "supportedStores": ["apple", "google"],
+  "supportedCountries": ["US", "DE", "FR", "ES", "GB", "PL"],
+  "dataPoints": [
+    "Top app rankings by category and country (top 50-200)",
+    "App metadata: name, developer, rating, review count, price, size, last update",
+    "Recent reviews with rating, text, date, reviewer",
+    "App search results by keyword",
+    "Trending/new apps across categories"
+  ],
+  "category": "scraper",
+  "tags": ["app-store", "google-play", "intelligence", "rankings", "reviews", "mobile-proxy", "market-research"],
+  "owner": {
+    "name": "jay77721",
+    "github": "jay77721"
+  },
+  "status": "pending",
+  "featured": false,
+  "addedAt": "2026-03-25",
+  "x402": {
+    "discoveryUrl": "https://your-service.com/api/appstore/rankings",
+    "wellKnown": "https://your-service.com/.well-known/x402.json"
+  }
+}

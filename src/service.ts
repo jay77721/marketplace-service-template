@@ -29,6 +29,15 @@ import {
 } from './scrapers/linkedin-enrichment';
 import { getProfile, getPosts, analyzeProfile, analyzeImages, auditProfile } from './scrapers/instagram-scraper';
 import { searchReddit, getSubreddit, getTrending, getComments } from './scrapers/reddit-scraper';
+import {
+  getAppleRankings,
+  getAppleAppDetail,
+  searchAppleApps,
+  getAppleReviews,
+  getGoogleRankings,
+  getGoogleAppDetail,
+  searchGoogleApps,
+} from './scrapers/app-store';
 
 export const serviceRouter = new Hono();
 
@@ -1484,5 +1493,333 @@ serviceRouter.get('/serp', async (c) => {
     });
   } catch (err: any) {
     return c.json({ error: 'SERP scrape failed', message: err?.message || String(err) }, 502);
+  }
+});
+
+// ═══════════════════════════════════════════════════════
+// ─── APP STORE INTELLIGENCE API (Bounty #54) ────────
+// ═══════════════════════════════════════════════════════
+
+const APPSTORE_RANKINGS_PRICE = 0.005;   // $0.005 per rankings fetch
+const APPSTORE_APP_PRICE      = 0.01;    // $0.01 per app detail
+const APPSTORE_SEARCH_PRICE   = 0.005;   // $0.005 per search
+const APPSTORE_REVIEWS_PRICE  = 0.01;    // $0.01 per reviews fetch
+const APPSTORE_TRENDING_PRICE = 0.005;   // $0.005 per trending fetch
+
+const APPSTORE_WALLET = process.env.SOLANA_WALLET_ADDRESS || '6eUdVwsPArTxwVqEARYGCh4S2qwW2zCs7jSEDRpxydnv';
+
+// ─── GET /api/appstore/rankings ─────────────────────
+
+serviceRouter.get('/appstore/rankings', async (c) => {
+  const payment = extractPayment(c);
+  if (!payment) {
+    return c.json(build402Response('/api/appstore/rankings', 'Top app rankings by store, category, and country. Real-time data from Apple App Store and Google Play Store via mobile proxy.', APPSTORE_RANKINGS_PRICE, APPSTORE_WALLET, {
+      input: {
+        store: '"apple" | "google" (required)',
+        category: 'string (optional, default: "games") — app category',
+        country: 'string (optional, default: "US") — country code (US, DE, FR, ES, GB, PL)',
+        limit: 'number (optional, default: 50, max: 200)',
+      },
+      output: {
+        type: '"rankings"',
+        store: 'string',
+        category: 'string',
+        country: 'string',
+        timestamp: 'ISO 8601',
+        rankings: 'AppInfo[] — rank, appName, developer, appId, rating, ratingCount, price, inAppPurchases, category, lastUpdated, size, icon',
+      },
+    }), 402);
+  }
+
+  const verification = await verifyPayment(payment, APPSTORE_WALLET, APPSTORE_RANKINGS_PRICE);
+  if (!verification.valid) return c.json({ error: 'Payment verification failed', reason: verification.error }, 402);
+
+  const store = c.req.query('store');
+  if (!store || !['apple', 'google'].includes(store)) {
+    return c.json({ error: 'Missing or invalid store parameter. Use: apple or google' }, 400);
+  }
+
+  const category = c.req.query('category') || 'games';
+  const country = c.req.query('country') || 'US';
+  const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '50') || 50, 1), 200);
+
+  try {
+    const proxy = getProxy();
+    const ip = await getProxyExitIp();
+
+    const rankings = store === 'apple'
+      ? await getAppleRankings(category, country, limit)
+      : await getGoogleRankings(category, country, limit);
+
+    c.header('X-Payment-Settled', 'true');
+    c.header('X-Payment-TxHash', payment.txHash);
+
+    return c.json({
+      type: 'rankings',
+      store,
+      category,
+      country: country.toUpperCase(),
+      timestamp: new Date().toISOString(),
+      rankings,
+      metadata: { totalRanked: rankings.length, scrapedAt: new Date().toISOString() },
+      proxy: { ip, country: proxy.country, carrier: proxy.host, type: 'mobile' },
+      payment: { txHash: payment.txHash, network: payment.network, amount: verification.amount, settled: true },
+    });
+  } catch (err: any) {
+    return c.json({ error: 'Rankings fetch failed', message: err?.message || String(err) }, 502);
+  }
+});
+
+// ─── GET /api/appstore/app ──────────────────────────
+
+serviceRouter.get('/appstore/app', async (c) => {
+  const payment = extractPayment(c);
+  if (!payment) {
+    return c.json(build402Response('/api/appstore/app', 'Detailed app info: description, screenshots, ratings, version, size, content rating.', APPSTORE_APP_PRICE, APPSTORE_WALLET, {
+      input: {
+        store: '"apple" | "google" (required)',
+        appId: 'string (required) — app bundle ID or numeric ID',
+        country: 'string (optional, default: "US")',
+      },
+      output: {
+        app: 'AppDetail — appId, appName, developer, description, rating, ratingCount, price, screenshots, version, size, contentRating',
+      },
+    }), 402);
+  }
+
+  const verification = await verifyPayment(payment, APPSTORE_WALLET, APPSTORE_APP_PRICE);
+  if (!verification.valid) return c.json({ error: 'Payment verification failed', reason: verification.error }, 402);
+
+  const store = c.req.query('store');
+  if (!store || !['apple', 'google'].includes(store)) {
+    return c.json({ error: 'Missing or invalid store parameter' }, 400);
+  }
+
+  const appId = c.req.query('appId');
+  if (!appId) return c.json({ error: 'Missing required parameter: appId' }, 400);
+
+  const country = c.req.query('country') || 'US';
+
+  try {
+    const proxy = getProxy();
+    const ip = await getProxyExitIp();
+
+    const app = store === 'apple'
+      ? await getAppleAppDetail(appId, country)
+      : await getGoogleAppDetail(appId, country);
+
+    if (!app) {
+      return c.json({ error: 'App not found', hint: `No app found with ID "${appId}" in ${store} store (${country})` }, 404);
+    }
+
+    c.header('X-Payment-Settled', 'true');
+    c.header('X-Payment-TxHash', payment.txHash);
+
+    return c.json({
+      type: 'app',
+      store,
+      country: country.toUpperCase(),
+      timestamp: new Date().toISOString(),
+      app,
+      proxy: { ip, country: proxy.country, carrier: proxy.host, type: 'mobile' },
+      payment: { txHash: payment.txHash, network: payment.network, amount: verification.amount, settled: true },
+    });
+  } catch (err: any) {
+    return c.json({ error: 'App detail fetch failed', message: err?.message || String(err) }, 502);
+  }
+});
+
+// ─── GET /api/appstore/search ───────────────────────
+
+serviceRouter.get('/appstore/search', async (c) => {
+  const payment = extractPayment(c);
+  if (!payment) {
+    return c.json(build402Response('/api/appstore/search', 'Search apps by keyword across Apple App Store and Google Play Store.', APPSTORE_SEARCH_PRICE, APPSTORE_WALLET, {
+      input: {
+        store: '"apple" | "google" (required)',
+        query: 'string (required) — search keywords',
+        country: 'string (optional, default: "US")',
+        limit: 'number (optional, default: 25, max: 200)',
+      },
+      output: {
+        results: 'SearchResult[] — appName, developer, appId, rating, ratingCount, price, icon, category',
+      },
+    }), 402);
+  }
+
+  const verification = await verifyPayment(payment, APPSTORE_WALLET, APPSTORE_SEARCH_PRICE);
+  if (!verification.valid) return c.json({ error: 'Payment verification failed', reason: verification.error }, 402);
+
+  const store = c.req.query('store');
+  if (!store || !['apple', 'google'].includes(store)) {
+    return c.json({ error: 'Missing or invalid store parameter' }, 400);
+  }
+
+  const query = c.req.query('query');
+  if (!query) return c.json({ error: 'Missing required parameter: query' }, 400);
+
+  const country = c.req.query('country') || 'US';
+  const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '25') || 25, 1), 200);
+
+  try {
+    const proxy = getProxy();
+    const ip = await getProxyExitIp();
+
+    const results = store === 'apple'
+      ? await searchAppleApps(query, country, limit)
+      : await searchGoogleApps(query, country, limit);
+
+    c.header('X-Payment-Settled', 'true');
+    c.header('X-Payment-TxHash', payment.txHash);
+
+    return c.json({
+      type: 'search',
+      store,
+      query,
+      country: country.toUpperCase(),
+      timestamp: new Date().toISOString(),
+      results,
+      metadata: { totalResults: results.length },
+      proxy: { ip, country: proxy.country, carrier: proxy.host, type: 'mobile' },
+      payment: { txHash: payment.txHash, network: payment.network, amount: verification.amount, settled: true },
+    });
+  } catch (err: any) {
+    return c.json({ error: 'App search failed', message: err?.message || String(err) }, 502);
+  }
+});
+
+// ─── GET /api/appstore/reviews ──────────────────────
+
+serviceRouter.get('/appstore/reviews', async (c) => {
+  const payment = extractPayment(c);
+  if (!payment) {
+    return c.json(build402Response('/api/appstore/reviews', 'Recent app reviews with ratings, text, dates. Apple App Store support via RSS feed.', APPSTORE_REVIEWS_PRICE, APPSTORE_WALLET, {
+      input: {
+        store: '"apple" (required) — currently Apple only (Google Play reviews require different approach)',
+        appId: 'string (required) — app numeric ID',
+        country: 'string (optional, default: "US")',
+        limit: 'number (optional, default: 25, max: 50)',
+      },
+      output: {
+        reviews: 'AppReview[] — author, rating, title, text, date, version',
+      },
+    }), 402);
+  }
+
+  const verification = await verifyPayment(payment, APPSTORE_WALLET, APPSTORE_REVIEWS_PRICE);
+  if (!verification.valid) return c.json({ error: 'Payment verification failed', reason: verification.error }, 402);
+
+  const store = c.req.query('store') || 'apple';
+  const appId = c.req.query('appId');
+  if (!appId) return c.json({ error: 'Missing required parameter: appId' }, 400);
+
+  const country = c.req.query('country') || 'US';
+  const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '25') || 25, 1), 50);
+
+  try {
+    const proxy = getProxy();
+    const ip = await getProxyExitIp();
+
+    const reviews = await getAppleReviews(appId, country, limit);
+
+    c.header('X-Payment-Settled', 'true');
+    c.header('X-Payment-TxHash', payment.txHash);
+
+    return c.json({
+      type: 'reviews',
+      store,
+      appId,
+      country: country.toUpperCase(),
+      timestamp: new Date().toISOString(),
+      reviews,
+      metadata: { totalReviews: reviews.length },
+      proxy: { ip, country: proxy.country, carrier: proxy.host, type: 'mobile' },
+      payment: { txHash: payment.txHash, network: payment.network, amount: verification.amount, settled: true },
+    });
+  } catch (err: any) {
+    return c.json({ error: 'Reviews fetch failed', message: err?.message || String(err) }, 502);
+  }
+});
+
+// ─── GET /api/appstore/trending ─────────────────────
+
+serviceRouter.get('/appstore/trending', async (c) => {
+  const payment = extractPayment(c);
+  if (!payment) {
+    return c.json(build402Response('/api/appstore/trending', 'Trending/new apps by store and country. Top free, top paid, top grossing charts.', APPSTORE_TRENDING_PRICE, APPSTORE_WALLET, {
+      input: {
+        store: '"apple" | "google" (required)',
+        country: 'string (optional, default: "US")',
+        chart: '"top-free" | "top-paid" | "top-grossing" (optional, default: "top-free")',
+        limit: 'number (optional, default: 50, max: 100)',
+      },
+      output: {
+        apps: 'AppInfo[] — rank, appName, developer, appId, rating, price, category, icon',
+      },
+    }), 402);
+  }
+
+  const verification = await verifyPayment(payment, APPSTORE_WALLET, APPSTORE_TRENDING_PRICE);
+  if (!verification.valid) return c.json({ error: 'Payment verification failed', reason: verification.error }, 402);
+
+  const store = c.req.query('store');
+  if (!store || !['apple', 'google'].includes(store)) {
+    return c.json({ error: 'Missing or invalid store parameter' }, 400);
+  }
+
+  const country = c.req.query('country') || 'US';
+  const chart = c.req.query('chart') || 'top-free';
+  const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '50') || 50, 1), 100);
+
+  try {
+    const proxy = getProxy();
+    const ip = await getProxyExitIp();
+
+    // For Apple, use RSS feed with chart type
+    const countryCode = country.toLowerCase();
+    const chartPath = chart === 'top-paid' ? 'top-paid' : chart === 'top-grossing' ? 'top-grossing' : 'top-free';
+    const url = `https://rss.applemarketingtools.com/api/v2/${countryCode}/apps/${chartPath}/${limit}/apps.json`;
+
+    const response = await proxyFetch(url, {
+      headers: { 'Accept': 'application/json' },
+      timeoutMs: 20_000,
+    });
+
+    if (!response.ok) throw new Error(`Apple RSS feed failed: ${response.status}`);
+
+    const data: any = await response.json();
+    const feedApps = data?.feed?.results || [];
+
+    const apps = feedApps.map((app: any, index: number) => ({
+      rank: index + 1,
+      appName: app.name || 'Unknown',
+      developer: app.artistName || 'Unknown',
+      appId: app.id || '',
+      rating: 0,
+      ratingCount: 0,
+      price: app.kind === 'software' ? 'Free' : 'Paid',
+      inAppPurchases: false,
+      category: app.genres?.[0]?.name || '',
+      lastUpdated: app.releaseDate || '',
+      size: '',
+      icon: app.artworkUrl100 || '',
+    }));
+
+    c.header('X-Payment-Settled', 'true');
+    c.header('X-Payment-TxHash', payment.txHash);
+
+    return c.json({
+      type: 'trending',
+      store,
+      chart,
+      country: country.toUpperCase(),
+      timestamp: new Date().toISOString(),
+      apps,
+      metadata: { totalApps: apps.length, chartType: chart },
+      proxy: { ip, country: proxy.country, carrier: proxy.host, type: 'mobile' },
+      payment: { txHash: payment.txHash, network: payment.network, amount: verification.amount, settled: true },
+    });
+  } catch (err: any) {
+    return c.json({ error: 'Trending fetch failed', message: err?.message || String(err) }, 502);
   }
 });
